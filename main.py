@@ -4,13 +4,12 @@ from sqlalchemy.orm import Session
 from typing import Optional
 
 from database import engine, get_db
-from models import Book, Base
-from schemas import BookCreate, BookUpdate, BookResponse
+from models import Movie, Review, Base
+from schemas import MovieCreate, MovieUpdate, MovieResponse, ReviewCreate, ReviewResponse
 
-# Create all tables on startup if they don't already exist
 Base.metadata.create_all(bind=engine)
 
-app = FastAPI(title="Book Tracker API", version="2.0.0")
+app = FastAPI(title="Movie Watchlist API", version="1.0.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -23,7 +22,7 @@ app.add_middleware(
 
 @app.get("/")
 def read_root():
-    return {"message": "Welcome to Book Tracker API"}
+    return {"message": "Welcome to Movie Watchlist API"}
 
 
 @app.get("/health")
@@ -31,66 +30,86 @@ def health():
     return {"status": "ok"}
 
 
-@app.get("/books", response_model=list[BookResponse])
-def get_books(status: Optional[str] = None, db: Session = Depends(get_db)):
-    query = db.query(Book)
+@app.get("/movies", response_model=list[MovieResponse])
+def get_movies(status: Optional[str] = None, db: Session = Depends(get_db)):
+    query = db.query(Movie)
     if status:
-        query = query.filter(Book.status == status)
+        query = query.filter(Movie.status == status)
     return query.all()
 
 
-@app.get("/books/stats")
+@app.get("/movies/stats")
 def get_stats(db: Session = Depends(get_db)):
-    books = db.query(Book).all()
-    total = len(books)
+    movies = db.query(Movie).all()
+    total = len(movies)
 
-    status_counts = {"reading": 0, "read": 0, "want_to_read": 0}
-    for book in books:
-        status_counts[book.status] += 1
+    status_counts = {"want_to_watch": 0, "watching": 0, "watched": 0}
+    for movie in movies:
+        if movie.status in status_counts:
+            status_counts[movie.status] += 1
 
-    rated_books = [b for b in books if b.status == "read" and b.rating is not None]
-    average_rating = sum(b.rating for b in rated_books) / len(rated_books) if rated_books else None
+    all_reviews = db.query(Review).all()
+    average_rating = (
+        sum(r.rating for r in all_reviews) / len(all_reviews) if all_reviews else None
+    )
 
     return {"total": total, "by_status": status_counts, "average_rating": average_rating}
 
 
-@app.get("/books/{book_id}", response_model=BookResponse)
-def get_book(book_id: int, db: Session = Depends(get_db)):
-    book = db.query(Book).filter(Book.id == book_id).first()
-    if not book:
-        raise HTTPException(status_code=404, detail="Book not found")
-    return book
+@app.get("/movies/{movie_id}", response_model=MovieResponse)
+def get_movie(movie_id: int, db: Session = Depends(get_db)):
+    movie = db.query(Movie).filter(Movie.id == movie_id).first()
+    if not movie:
+        raise HTTPException(status_code=404, detail="Movie not found")
+    return movie
 
 
-@app.post("/books", response_model=BookResponse, status_code=201)
-def create_book(data: BookCreate, db: Session = Depends(get_db)):
-    book = Book(**data.model_dump())
-    db.add(book)
+@app.post("/movies", response_model=MovieResponse, status_code=201)
+def create_movie(data: MovieCreate, db: Session = Depends(get_db)):
+    movie = Movie(**data.model_dump())
+    db.add(movie)
     db.commit()
-    db.refresh(book)
-    return book
+    db.refresh(movie)
+    return movie
 
 
-@app.put("/books/{book_id}", response_model=BookResponse)
-def update_book(book_id: int, updates: BookUpdate, db: Session = Depends(get_db)):
-    book = db.query(Book).filter(Book.id == book_id).first()
-    if not book:
-        raise HTTPException(status_code=404, detail="Book not found")
-    if updates.status is not None:
-        book.status = updates.status
-    if updates.rating is not None:
-        book.rating = updates.rating
+@app.put("/movies/{movie_id}", response_model=MovieResponse)
+def update_movie(movie_id: int, updates: MovieUpdate, db: Session = Depends(get_db)):
+    movie = db.query(Movie).filter(Movie.id == movie_id).first()
+    if not movie:
+        raise HTTPException(status_code=404, detail="Movie not found")
+    for field, value in updates.model_dump(exclude_none=True).items():
+        setattr(movie, field, value)
     db.commit()
-    db.refresh(book)
-    return book
+    db.refresh(movie)
+    return movie
 
 
-@app.delete("/books/{book_id}")
-def delete_book(book_id: int, db: Session = Depends(get_db)):
-    book = db.query(Book).filter(Book.id == book_id).first()
-    if not book:
-        raise HTTPException(status_code=404, detail="Book not found")
-    db.delete(book)
+@app.delete("/movies/{movie_id}")
+def delete_movie(movie_id: int, db: Session = Depends(get_db)):
+    movie = db.query(Movie).filter(Movie.id == movie_id).first()
+    if not movie:
+        raise HTTPException(status_code=404, detail="Movie not found")
+    db.delete(movie)
     db.commit()
-    return {"message": "Book deleted"}
+    return {"message": "Movie deleted"}
 
+
+@app.get("/movies/{movie_id}/reviews", response_model=list[ReviewResponse])
+def get_reviews(movie_id: int, db: Session = Depends(get_db)):
+    movie = db.query(Movie).filter(Movie.id == movie_id).first()
+    if not movie:
+        raise HTTPException(status_code=404, detail="Movie not found")
+    return movie.reviews
+
+
+@app.post("/movies/{movie_id}/reviews", response_model=ReviewResponse, status_code=201)
+def add_review(movie_id: int, data: ReviewCreate, db: Session = Depends(get_db)):
+    movie = db.query(Movie).filter(Movie.id == movie_id).first()
+    if not movie:
+        raise HTTPException(status_code=404, detail="Movie not found")
+    review = Review(movie_id=movie_id, **data.model_dump())
+    db.add(review)
+    db.commit()
+    db.refresh(review)
+    return review
